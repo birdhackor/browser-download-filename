@@ -29,15 +29,15 @@ inside quotes. On those headers, this package gives the name Chrome gives.
   lines and X-Content-Type-Options give the MIME type, which can add an
   extension to a name that does not come from Content-Disposition. Where
   Chrome sniffs the body for another type, the package, which never sees the
-  body, keeps the declared one. `blocks_download` tells you when Chrome
-  refuses the response instead, for Content-Disposition values that differ
-  or a NUL in the headers.
+  body, keeps the declared one. From the headers you pass, `blocks_download`
+  reports whether differing Content-Disposition values or a NUL would make
+  Chrome refuse the response.
 - **Bytes or str** — pass the headers as the bytes on the wire, folded lines
   included, or as the strs your HTTP library made of them, such as the Latin-1
   strs of requests, urllib3 and `http.client` or the surrogate-escaped strs of
-  aiohttp; name the codec as `headers_encoding`, and they are mapped back to
-  the bytes exactly. Some libraries join folded lines their own way first; the
-  documentation lists them.
+  aiohttp. Set `headers_encoding` to recover the bytes represented by those
+  strings. The [usage guide](https://birdhackor.github.io/browser-download-filename/en/usage/#pass-the-headers-from-your-http-library)
+  covers how clients join folds or replace characters before handing over the values.
 - **Never raises on a malformed header** — it returns what Chromium makes of
   it.
 - **Safe names** — the result is a single file name, never empty, with path

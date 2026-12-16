@@ -123,7 +123,7 @@ class ContentDisposition:
 
 ## 以字串傳入時 {#inputs-as-str}
 
-Chromium 把標頭當成位元組來讀，所以字串會先轉回位元組。有 `headers_encoding` 時，還原是精確的：用那個 codec 編碼字串，並把 surrogate escape 轉回它代表的位元組（`value.encode(headers_encoding, "surrogateescape")`）。
+Chromium 把標頭當成位元組來讀，所以字串會先轉回位元組。有 `headers_encoding` 時，本套件用該 codec 編碼字串，並把 surrogate escape 轉回它代表的位元組（`value.encode(headers_encoding, "surrogateescape")`）。還原的是 HTTP 函式庫處理後的字串所代表的位元組。例如搭配 urllib3 2.8.1 的 requests 可能收到已用空白替換標頭值裡 NUL 的字串（見 [HTTP 不允許的標頭行](usage.md#header-lines-that-http-does-not-allow)）。
 
 沒有它時，位元組是推測出來的。如果每個字元都在 U+0000–U+00FF 之間，而且它們的 Latin-1 位元組是合法的 UTF-8，就使用這些位元組；requests、urllib3 和 `http.client`（`urllib.request` 用的就是它）把帶有 UTF-8 的標頭交給你時，正是這種字串。其他字串一律以 UTF-8 編碼，並把 aiohttp 用來保留無法解碼位元組的 surrogate escape 轉回原本的位元組。推測可能出錯，例如 HTTP 函式庫以 Latin-1 解碼的舊式字元集位元組，像是 windows-1252 的 `caf\xe9.txt`。不過它不會改變 Content-Type 和 X-Content-Type-Options 的結果：只有 ASCII 字元可能對上某個 MIME 類型或 `nosniff`，而推測一定把它們還原成原本的位元組。
 

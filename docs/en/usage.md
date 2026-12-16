@@ -128,8 +128,10 @@ async with session.get(url) as response:
 
 requests decodes headers as Latin-1, and its `response.headers` joins the
 lines of a header into one. The urllib3 response under it, `response.raw`,
-keeps every line, and `headers_encoding="latin-1"` turns the strs back into the
-bytes exactly:
+keeps repeated header lines separate. `headers_encoding="latin-1"` recovers
+the bytes represented by those strings, after any changes urllib3 made while
+reading them (see [folded lines](#joined-lines-and-guessed-bytes) and
+[NUL in header values](#header-lines-that-http-does-not-allow)).
 
 ```python
 with requests.get(url, stream=True) as response:
@@ -148,7 +150,8 @@ with urllib.request.urlopen(url) as response:
 
 The `response.headers` of requests, httpx and httpx2 join the lines of a header
 into one, with `, `. Passed with `headers_encoding` (`"latin-1"` for requests,
-`response.headers.encoding` for httpx and httpx2), they give the same result,
+`response.headers.encoding` for httpx and httpx2), they give the same result as
+the separate lines from the same client,
 unless a Content-Disposition line other than the last leaves a quote open. In
 the joined line, that quote runs on into the next line. On the first line, the
 name can take in what follows; on any line, the values can change, and
@@ -165,10 +168,15 @@ tabs before a CR LF line break, and aiohttp keeps all the spaces and tabs that
 start the next line. Inside quotes, that changes the name:
 `filename="a \r\n b.pdf"` is `a  b.pdf` in Chrome and `a b.pdf` with
 requests, and `filename="wire\r\n\t file.pdf"` is `wire file.pdf` in Chrome
-and `wire  file.pdf` with aiohttp. The package cannot undo either. A line
-break with a lone CR in it, or with a line of nothing but CRs, is another
-matter (see [Header lines that HTTP does not
-allow](#header-lines-that-http-does-not-allow)).
+and `wire  file.pdf` with aiohttp. For a continuation after a bare LF,
+urllib3 2.8.0 passes the LF through. Starting with 2.8.1, it replaces each
+remaining CR, LF, or NUL in a header value with a space and trims leading and
+trailing whitespace. With `filename="a \n b.pdf"`, the name has two spaces
+between `a` and `b.pdf` with 2.8.0 and three with 2.8.1. The package sees the
+values after these changes. See the [urllib3 2.8.1 release
+notes](https://github.com/urllib3/urllib3/releases/tag/2.8.1). For how clients
+handle a lone CR or a line of CRs, see [Header lines that HTTP does not
+allow](#header-lines-that-http-does-not-allow).
 
 Without `headers_encoding`, the package guesses the bytes behind each str (see
 [Inputs as str](api-reference.md#inputs-as-str)). The guess can be wrong for
@@ -183,11 +191,13 @@ them as Chrome does:
 
 - **NUL.** A NUL in the headers makes Chrome refuse the response (see
   [Several Content-Disposition headers](#several-content-disposition-headers)).
-  requests and `urllib.request` give a NUL in a header line on, and
-  `blocks_download` tells you that Chrome refuses the response, unless the NUL
-  keeps them from reading the line as a header line (see the next item).
-  httpx2, httpx and aiohttp refuse the response themselves, with an
-  exception.
+  `urllib.request` and requests with urllib3 2.8.0 pass a NUL in a parsed
+  header value through, so `blocks_download` reports the refusal. Starting
+  with urllib3 2.8.1, requests receives a space in its place. This can change
+  the suggested filename, and a NUL in any header value can be hidden from
+  `blocks_download`, which may then be `False`. A NUL can also prevent the
+  client from reading the line at all (see the next item). httpx2, httpx and
+  aiohttp refuse the response themselves, with an exception.
 - **Lines that are not header lines.** requests and `urllib.request` stop
   reading the headers at a line they cannot read as a header line, and lose
   the header lines after it: text without a colon after a line break in a
@@ -228,9 +238,10 @@ headers from your HTTP library](#pass-the-headers-from-your-http-library). A
 header looked up by name is not the same: `urllib.request` and aiohttp give
 only its first line, and requests, httpx and httpx2 join its lines into one
 (see [Joined lines and guessed bytes](#joined-lines-and-guessed-bytes)). Pass
-the headers to `suggested_filename`, or to `parse_content_disposition`, whose
-`blocks_download` tells you whether Chrome refuses the response for either
-reason:
+the headers to `suggested_filename` or `parse_content_disposition`. The latter's
+`blocks_download` reports whether the headers you passed would make Chrome
+refuse the response for either reason. The examples below pass the values
+directly, including the original NUL.
 
 ```pycon
 >>> headers = [

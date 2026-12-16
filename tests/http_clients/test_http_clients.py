@@ -20,11 +20,13 @@ from __future__ import annotations
 import asyncio
 import http.client
 import importlib
+import re
 import socket
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
@@ -280,14 +282,33 @@ LIBRARY_DIFFERENCES: dict[str, dict[str, HandedOver | Refused]] = {
 }
 
 
+def urllib3_normalizes_header_values() -> bool:
+    release = re.match(r"(\d+)\.(\d+)\.(\d+)", version("urllib3"))
+    assert release is not None
+    return tuple(map(int, release.groups())) >= (2, 8, 1)
+
+
+# urllib3 2.8.1 replaces CR, LF and NUL left in response header values with spaces.
+REQUESTS_NORMALIZED_HEADERS = {
+    "folded-with-lf-after-a-space": HandedOver(((CD, b'attachment; filename="a   b.pdf"'),)),
+    "nul": HandedOver(((CD, b"attachment; filename=wi re.pdf"),)),
+    "nul-in-another-header": HandedOver(((b"X-Note", b"a b"), (CD, A))),
+}
+
+
 def expected_outcome(library: str, case: Case, final_url: str) -> Outcome | Refused:
     """What the package makes of the response a library fetched for the case.
 
-    That is what it makes of the lines sent, unless LIBRARY_DIFFERENCES says
-    otherwise for the library, which must then change the result.
+    Documented changes to the lines must also change the result.
     """
     sent = outcome(as_sent(case, final_url))
     difference = LIBRARY_DIFFERENCES.get(case.id, {}).get(library)
+    if (
+        library == "requests"
+        and case.id in REQUESTS_NORMALIZED_HEADERS
+        and urllib3_normalizes_header_values()
+    ):
+        difference = REQUESTS_NORMALIZED_HEADERS[case.id]
     if difference is None:
         return sent
     if isinstance(difference, Refused):
@@ -703,14 +724,23 @@ def test_urllib3_under_requests_joins_a_cr_lf_fold_into_one_space_with_the_space
     server: LocalServer,
 ) -> None:
     start, _ = server.add(FOLDS, "x")
+    after_lone_lf = "c   d" if urllib3_normalizes_header_values() else "c \n d"
     with requests_get(start) as response:
         headers = response.raw.headers
-        # A fold after a lone LF comes as it was sent.
         assert [headers["X-Space"], headers["X-Tab"], headers["X-Lf"]] == [
             "a b",
             "wire file",
-            "c \n d",
+            after_lone_lf,
         ]
+
+
+def test_urllib3_under_requests_replaces_nul_and_trims_the_value_since_2_8_1(
+    server: LocalServer,
+) -> None:
+    start, _ = server.add(((b"X-Note", b"\x00a\x00"),), "x")
+    expected = "a" if urllib3_normalizes_header_values() else "\x00a\x00"
+    with requests_get(start) as response:
+        assert response.raw.headers["X-Note"] == expected
 
 
 def test_http_client_under_urllib_request_gives_a_folded_line_as_it_was_sent(
