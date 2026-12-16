@@ -82,7 +82,7 @@ async with session.get(url) as response:
     name = suggested_filename(response.raw_headers, url=str(response.url))
 ```
 
-requests 用 Latin-1 解碼標頭，它的 `response.headers` 會把同一個標頭的好幾行接成一行。它底下的 urllib3 回應 `response.raw` 保留了每一行，再用 `headers_encoding="latin-1"` 就能把字串精確還原成原本的位元組：
+requests 用 Latin-1 解碼標頭，它的 `response.headers` 會把同一個標頭的好幾行接成一行。底層的 urllib3 回應 `response.raw` 則把重複標頭的各行分開保存。`headers_encoding="latin-1"` 會把這些字串轉回它們代表的位元組，urllib3 讀取標頭時做的變更會保留下來（見[折行](#joined-lines-and-guessed-bytes)和[標頭值裡的 NUL](#header-lines-that-http-does-not-allow)）。
 
 ```python
 with requests.get(url, stream=True) as response:
@@ -98,9 +98,11 @@ with urllib.request.urlopen(url) as response:
 
 ### 接成一行的標頭與推測的位元組 {#joined-lines-and-guessed-bytes}
 
-requests、httpx 和 httpx2 的 `response.headers` 會用 `, ` 把同一個標頭的好幾行接成一行。搭配 `headers_encoding` 傳入（requests 是 `"latin-1"`，httpx 和 httpx2 是 `response.headers.encoding`）時，結果也一樣，除非最後一行以外的某一行 Content-Disposition 有沒關上的引號：接成一行之後，這個引號會延續到下一行。在第一行時，檔名可能把後面的內容吞進去；在任何一行時，切出來的值都可能改變，`blocks_download` 也跟著改變，不再能說明 Chrome 會不會拒絕這個回應（見[讀取 Content-Disposition](behavior.md#reading-content-disposition)）。
+requests、httpx 和 httpx2 的 `response.headers` 會用 `, ` 把同一個標頭的好幾行接成一行。搭配 `headers_encoding` 傳入（requests 是 `"latin-1"`，httpx 和 httpx2 是 `response.headers.encoding`）時，結果和傳入同一個函式庫分開保存的各行相同，除非最後一行以外的某一行 Content-Disposition 有沒關上的引號：接成一行之後，這個引號會延續到下一行。在第一行時，檔名可能把後面的內容吞進去；在任何一行時，切出來的值都可能改變，`blocks_download` 也跟著改變，不再能說明 Chrome 會不會拒絕這個回應（見[讀取 Content-Disposition](behavior.md#reading-content-disposition)）。
 
-折行是延續到下一行的標頭行，下一行以空白或 tab 開頭；Chrome 用一個空白把它接上（見[讀取標頭行](behavior.md#reading-header-lines)）。httpx2 和 httpx 的接法相同，`urllib.request` 則原樣交出，由本套件來接。requests 和 aiohttp 自己接的方式不同：requests 還會去掉 CR LF 換行之前的空白和 tab，aiohttp 則保留下一行開頭所有的空白和 tab。在引號裡面，這會改變檔名：`filename="a \r\n b.pdf"` 在 Chrome 是 `a  b.pdf`，用 requests 是 `a b.pdf`；`filename="wire\r\n\t file.pdf"` 在 Chrome 是 `wire file.pdf`，用 aiohttp 是 `wire  file.pdf`。這兩種差異本套件都無法還原。換行裡有單獨的 CR，或夾著只有 CR 的行時，則另當別論（見[HTTP 不允許的標頭行](#header-lines-that-http-does-not-allow)）。
+折行是延續到下一行的標頭行，下一行以空白或 tab 開頭；Chrome 用一個空白把它接上（見[讀取標頭行](behavior.md#reading-header-lines)）。httpx2 和 httpx 的接法相同，`urllib.request` 則原樣交出，由本套件來接。requests 和 aiohttp 自己接的方式不同：requests 還會去掉 CR LF 換行之前的空白和 tab，aiohttp 則保留下一行開頭所有的空白和 tab。在引號裡面，這會改變檔名：`filename="a \r\n b.pdf"` 在 Chrome 是 `a  b.pdf`，用 requests 是 `a b.pdf`；`filename="wire\r\n\t file.pdf"` 在 Chrome 是 `wire file.pdf`，用 aiohttp 是 `wire  file.pdf`。
+
+只有 LF 的折行在 urllib3 2.8.0 會原樣交出。從 2.8.1 起，標頭值裡剩下的 CR、LF 或 NUL 都各換成一個空白，再去掉值開頭和結尾的空白。以 `filename="a \n b.pdf"` 為例，2.8.0 得到的檔名在 `a` 和 `b.pdf` 之間有兩個空白，2.8.1 則有三個。本套件收到的是變更後的值。詳見 [urllib3 2.8.1 發布說明](https://github.com/urllib3/urllib3/releases/tag/2.8.1)。各函式庫如何處理單獨的 CR 或只有 CR 的行，見[HTTP 不允許的標頭行](#header-lines-that-http-does-not-allow)。
 
 沒有 `headers_encoding` 時，本套件會推測每個字串原本的位元組（見[以字串傳入時](api-reference.md#inputs-as-str)）。函式庫以 Latin-1 解碼的舊式字元集位元組，例如 windows-1252 的 `caf\xe9.txt`，可能推測錯誤，檔名也就可能不同。
 
@@ -108,7 +110,7 @@ requests、httpx 和 httpx2 的 `response.headers` 會用 `, ` 把同一個標�
 
 有些 HTTP 不允許的標頭行，Chrome 照樣會讀（見[讀取標頭行](behavior.md#reading-header-lines)），而各個函式庫不見得跟 Chrome 讀得一樣：
 
-- **NUL。** 標頭裡有 NUL 時，Chrome 會拒絕這個回應（見[有多個 Content-Disposition 標頭時](#several-content-disposition-headers)）。requests 和 `urllib.request` 會把標頭行裡的 NUL 交出來，`blocks_download` 會告訴你 Chrome 拒絕這個回應；除非 NUL 讓它們無法把那一行當成標頭行來讀（見下一項）。httpx2、httpx 和 aiohttp 則自己拒收這個回應，丟出例外。
+- **NUL。** 標頭裡有 NUL 時，Chrome 會拒絕這個回應（見[有多個 Content-Disposition 標頭時](#several-content-disposition-headers)）。`urllib.request` 和搭配 urllib3 2.8.0 的 requests 會交出已讀到的標頭值裡的 NUL，所以 `blocks_download` 會回報 Chrome 拒絕下載。從 urllib3 2.8.1 起，requests 收到的是替換後的空白。這可能改變建議檔名，任何標頭值裡的 NUL 也都可能因此無法被 `blocks_download` 偵測，結果可能是 `False`。NUL 也可能讓函式庫讀不到整行（見下一項）。httpx2、httpx 和 aiohttp 會拒收這個回應並丟出例外。
 - **不是標頭行的行。** requests 和 `urllib.request` 遇到無法當成標頭行來讀的行，就停止讀取標頭，之後的標頭行都會遺失：值裡換行之後沒有冒號的文字，Chrome 會略過它；名稱和冒號之間有空白或 tab 的行，Chrome 照樣讀成標頭；名稱裡有 NUL 的標頭，或以 NUL 開頭的行，Chrome 會因此拒絕這個回應；只有 CR 的行，例如值結尾的 CR 跟後面的換行構成的那一行，對 Chrome 來說不是空行。aiohttp 的 Python parser 也會在只有 CR 的行結束標頭。httpx2、httpx 和 aiohttp 遇到不是標頭行的行，就拒收這個回應。
 - **單獨的 CR。** 後面沒有 LF 的 CR 會換行，Chrome 如此，requests 和 `urllib.request` 也一樣。httpx2、httpx 和 aiohttp 的 C parser 會拒收這個回應；aiohttp 的 Python parser 會去掉行尾的 CR，遇到其他的 CR 則拒收。
 - **垂直 tab 和換頁**對 Chrome 來說是值的一部分。httpx2 和 httpx 會拒收這個回應。
@@ -119,7 +121,7 @@ requests、httpx 和 httpx2 的 `response.headers` 會用 `, ` 把同一個標�
 
 一個回應可能送出不只一次 Content-Disposition：分成好幾行標頭，或在同一行裡用逗號接起好幾個值。Chromium 會在引號外的逗號處切開每一行，用第一個值決定檔名。只要有任何一個值跟第一個值不同，Chrome 就會拒絕整個回應（`ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_DISPOSITION`）。只有一個標頭、但引號外有逗號時也會這樣，例如 `attachment; filename=a,b.txt`。標頭裡有 NUL 時（不論在哪個標頭），Chrome 也會拒絕這個回應（`ERR_INVALID_HTTP_RESPONSE`；見[讀取標頭行](behavior.md#reading-header-lines)）。
 
-本套件拿到每一行標頭，就看得到所有的值，做法見[從 HTTP 函式庫傳入標頭](#pass-the-headers-from-your-http-library)。依名稱取出的標頭則不一樣：`urllib.request` 和 aiohttp 只給第一行，requests、httpx 和 httpx2 則把好幾行接成一行（見[接成一行的標頭與推測的位元組](#joined-lines-and-guessed-bytes)）。把標頭傳給 `suggested_filename`，或傳給 `parse_content_disposition`；後者的 `blocks_download` 會告訴你 Chrome 會不會因為這兩種原因之一拒絕這個回應：
+本套件拿到每一行標頭，就看得到所有的值，做法見[從 HTTP 函式庫傳入標頭](#pass-the-headers-from-your-http-library)。依名稱取出的標頭則不一樣：`urllib.request` 和 aiohttp 只給第一行，requests、httpx 和 httpx2 則把好幾行接成一行（見[接成一行的標頭與推測的位元組](#joined-lines-and-guessed-bytes)）。把標頭傳給 `suggested_filename` 或 `parse_content_disposition`。後者的 `blocks_download` 會依你傳入的標頭，判斷 Chrome 會不會因為這兩種原因之一拒絕回應。下面的例子直接傳入標頭值，包括原始的 NUL。
 
 ```pycon
 >>> headers = [

@@ -156,9 +156,13 @@ parsed.
 ## Inputs as str
 
 Chromium reads headers as bytes, so a str is mapped back to bytes first. With
-`headers_encoding`, that is exact: the str is encoded with that codec, with
-surrogate escapes turned back into the bytes they stand for
-(`value.encode(headers_encoding, "surrogateescape")`).
+`headers_encoding`, the str is encoded with that codec, with surrogate escapes
+turned back into the bytes they stand for
+(`value.encode(headers_encoding, "surrogateescape")`). This recovers the bytes
+represented by the string after any changes made by the HTTP client. For
+example, requests with urllib3 2.8.1 can receive spaces in place of NULs in
+header values (see [Header lines that HTTP does not
+allow](usage.md#header-lines-that-http-does-not-allow)).
 
 Without it, the bytes are guessed. If every character is in U+0000–U+00FF and
 their Latin-1 bytes are valid UTF-8, those bytes are used; that is what
